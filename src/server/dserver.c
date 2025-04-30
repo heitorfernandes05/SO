@@ -6,11 +6,14 @@
 #include <glib.h>
 #include "server/dserver.h"
 #include "common/utils.h"
+#include "config.h"
 #include <sys/stat.h>
 
 #define MAX_CACHE_SIZE 100 // Example cache size limit
 
-#define PIPE_NAME "document_pipe"
+//#define PIPE_NAME "document_pipe"
+#define RESPONSE_PIPE "response_pipe"
+
 
 GQueue *lru_queue; // Queue to track the order of access (Least Recently Used)
 
@@ -271,9 +274,9 @@ void processSearchCommand(const char *keyword) {
             printf("Document ID: %d\n", doc->id);
         }
     }
-}
+}  //meter mysystem a mao
 
-void handleRequest(const char *request) {
+void handleRequest(const char *request, char *response) {
     if (strncmp(request, "ADD ", 4) == 0) {
         char *data = strdup(request + 4);
         char *title = strtok(data, ";");
@@ -284,16 +287,24 @@ void handleRequest(const char *request) {
         if (title && authors && yearStr && path) {
             int year = atoi(yearStr);
             indexDocument(title, authors, year, path);
+            snprintf(response, 512, "Document %d indexed", next_document_id - 1);
         } else {
-            printf("Error: Invalid ADD command format.\n");
+            snprintf(response, 512, "Error: Invalid ADD command format.");
         }
         free(data);
     } else if (strncmp(request, "REMOVE ", 7) == 0) {
         int id = atoi(request + 7);
         removeDocument(id);
+        snprintf(response, 512, "Index entry %d deleted", id);
     } else if (strncmp(request, "QUERY ", 6) == 0) {
         int id = atoi(request + 6);
-        queryDocument(id);
+        struct document *doc = g_hash_table_lookup(document_table, &id);
+        if (doc) {
+            snprintf(response, 512, "Title: %s\nAuthors: %s\nYear: %d\nPath: %s",
+                     doc->title, doc->authors, doc->year, doc->path);
+        } else {
+            snprintf(response, 512, "Error: Document with ID=%d not found.", id);
+        }
     } else if (strncmp(request, "LINES ", 6) == 0) {
         char *data = strdup(request + 6);
         char *idStr = strtok(data, ";");
@@ -301,25 +312,89 @@ void handleRequest(const char *request) {
 
         if (idStr && keyword) {
             int id = atoi(idStr);
-            processLinesCommand(id, keyword);
+            struct document *doc = g_hash_table_lookup(document_table, &id);
+            if (doc) {
+                int lineCount = 0;
+                int fd = open(doc->path, O_RDONLY);
+                if (fd != -1) {
+                    char buffer[1024];
+                    ssize_t bytesRead;
+                    while ((bytesRead = read(fd, buffer, sizeof(buffer))) > 0) {
+                        buffer[bytesRead] = '\0';
+                        char *line = strtok(buffer, "\n");
+                        while (line != NULL) {
+                            if (strstr(line, keyword) != NULL) {
+                                lineCount++;
+                            }
+                            line = strtok(NULL, "\n");
+                        }
+                    }
+                    close(fd);
+                }
+                snprintf(response, 512, "%d", lineCount);
+            } else {
+                snprintf(response, 512, "Error: Document with ID=%d not found.", id);
+            }
         } else {
-            printf("Error: Invalid LINES command format.\n");
+            snprintf(response, 512, "Error: Invalid LINES command format.");
         }
         free(data);
     } else if (strncmp(request, "SEARCH ", 7) == 0) {
         char *keyword = strdup(request + 7);
-        processSearchCommand(keyword);
+        GHashTableIter iter;
+        gpointer key, value;
+        g_hash_table_iter_init(&iter, document_table);
+
+        char ids[512] = "[";
+        int first = 1;
+
+        while (g_hash_table_iter_next(&iter, &key, &value)) {
+            struct document *doc = (struct document *)value;
+            int fd = open(doc->path, O_RDONLY);
+            if (fd != -1) {
+                char buffer[1024];
+                ssize_t bytesRead;
+                int found = 0;
+                while ((bytesRead = read(fd, buffer, sizeof(buffer) - 1)) > 0) {
+                    buffer[bytesRead] = '\0';
+                    if (strstr(buffer, keyword) != NULL) {
+                        found = 1;
+                        break;
+                    }
+                }
+                close(fd);
+                if (found) {
+                    if (!first) {
+                        strncat(ids, ", ", sizeof(ids) - strlen(ids) - 1);
+                    }
+                    char idStr[16];
+                    snprintf(idStr, sizeof(idStr), "%d", *(int *)key);
+                    strncat(ids, idStr, sizeof(ids) - strlen(ids) - 1);
+                    first = 0;
+                }
+            }
+        }
+        strncat(ids, "]", sizeof(ids) - strlen(ids) - 1);
+        snprintf(response, 512, "%s", ids);
         free(keyword);
     } else {
-        printf("Unknown command: %s\n", request);
+        snprintf(response, 512, "Unknown command: %s", request);
     }
 }
 
 void processClientRequest() {
     char buffer[512];
+    char response[512];
     int fd = open(PIPE_NAME, O_RDONLY);
     if (fd == -1) {
         perror("Failed to open pipe");
+        exit(EXIT_FAILURE);
+    }
+
+    int responseFd = open(RESPONSE_PIPE, O_WRONLY);
+    if (responseFd == -1) {
+        perror("Failed to open response pipe");
+        close(fd);
         exit(EXIT_FAILURE);
     }
 
@@ -329,24 +404,38 @@ void processClientRequest() {
             buffer[bytesRead] = '\0';
             printf("Received request: %s\n", buffer);
 
-            // Handle the request directly in the parent process
-            handleRequest(buffer);
+            // Process the request and generate a response
+            handleRequest(buffer, response);
+
+            // Send the response back to the client
+            write(responseFd, response, strlen(response) + 1);
+
+            // Stop the server if the command is STOP
+            if (strncmp(buffer, "STOP", 4) == 0) {
+                printf("Stopping server...\n");
+                saveMetadataToDisk();
+                break;
+            }
         }
     }
 
     close(fd);
+    close(responseFd);
 }
 
 int main() {
-
     document_table = g_hash_table_new_full(g_int_hash, g_int_equal, free, (GDestroyNotify)destroyDocument);
-
     lru_queue = g_queue_new();
 
     loadMetadataFromDisk();
 
     if (mkfifo(PIPE_NAME, 0666) == -1 && errno != EEXIST) {
-        perror("Failed to create named pipe");
+        perror("Failed to create named pipe for requests");
+        exit(EXIT_FAILURE);
+    }
+
+    if (mkfifo(RESPONSE_PIPE, 0666) == -1 && errno != EEXIST) {
+        perror("Failed to create named pipe for responses");
         exit(EXIT_FAILURE);
     }
 
@@ -356,6 +445,9 @@ int main() {
 
     g_queue_free(lru_queue);
     g_hash_table_destroy(document_table);
+
+    unlink(PIPE_NAME);
+    unlink(RESPONSE_PIPE);
 
     return 0;
 }
