@@ -1,7 +1,9 @@
 CC = gcc
-CFLAGS = -Wall -Iinclude -Iinclude/client -Iinclude/server -Iinclude/common
+CFLAGS = -Wall -Iinclude -Iinclude/client -Iinclude/server -Iinclude/common \
+         -I/usr/include/glib-2.0 -I/usr/lib/x86_64-linux-gnu/glib-2.0/include
+LDFLAGS = -lglib-2.0
 CLIENT_SRC = src/client/dclient.c src/common/utils.c
-SERVER_SRC = src/server/dserver.c src/common/utils.c src/main.c
+SERVER_SRC = src/server/dserver.c src/common/utils.c
 CLIENT_OBJ = $(CLIENT_SRC:.c=.o)
 SERVER_OBJ = $(SERVER_SRC:.c=.o)
 CLIENT_EXEC = dclient
@@ -10,10 +12,10 @@ SERVER_EXEC = dserver
 all: $(CLIENT_EXEC) $(SERVER_EXEC)
 
 $(CLIENT_EXEC): $(CLIENT_OBJ)
-	$(CC) -o $@ $^
+	$(CC) -o $@ $^ $(LDFLAGS)
 
 $(SERVER_EXEC): $(SERVER_OBJ)
-	$(CC) -o $@ $^
+	$(CC) -o $@ $^ $(LDFLAGS)
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
