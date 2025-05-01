@@ -7,9 +7,6 @@
 #include "common/utils.h"
 #include "config.h"
 
-#define RESPONSE_PIPE "response_pipe"
-
-
 void sendRequest(const char *request) {
     // Abrir o pipe para enviar o comando
     int fd = open(PIPE_NAME, O_WRONLY);
