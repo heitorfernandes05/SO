@@ -19,6 +19,6 @@ extern int next_document_id;
 extern GQueue *lru_queue;
 
 void updateLRU(int id);
-void evictLRU();
+void evictLRU(void);
 
 #endif // DSERVER_H

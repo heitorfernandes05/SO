@@ -12,8 +12,15 @@
 #include "common/utils.h"
 #include "config.h"
 #include <sys/stat.h>
+
+struct document; 
+
 // Declaração de funções
+void appendMetadata(const struct document *d);
+void reorderMetadataFile(); 
 void saveMetadataToDisk();
 void loadMetadataFromDisk();
+int removeMetadataEntry(int id);
+
 
 #endif // METADATA_H

@@ -1,143 +1,117 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <glib.h>
 #include <unistd.h>
 #include <fcntl.h>
-#include <glib.h>
-#include "server/server_handlers.h"
-#include "server/document.h"
-#include "server/metadata.h"
-#include "common/utils.h"
-#include "config.h"
+#include <errno.h>
 #include <sys/stat.h>
 #include "server/dserver.h"
+#include "server/document.h"
+#include "server/metadata.h"
+#include "server/server_handlers.h"
 
-GQueue *lru_queue; // Queue to track the order of access (Least Recently Used)
+#define SERVER_FIFO "fifo_server"
 
-GHashTable *document_table;
+int MAX_DOCS_IN_CACHE;
+char *DOCUMENT_FOLDER = NULL;
 int next_document_id = 1;
+GHashTable *document_table;
+GQueue *lru_queue;
+GHashTable *persisted_ids;
 
 void updateLRU(int id) {
     gpointer id_ptr = GINT_TO_POINTER(id);
-
-    // Remove the document ID from the queue if it exists
     g_queue_remove(lru_queue, id_ptr);
-
-    // Add the document ID to the tail of the queue (most recently used)
     g_queue_push_tail(lru_queue, id_ptr);
 }
 
-void evictLRU() {
+void evictLRU(void) {
     if (g_queue_is_empty(lru_queue)) {
         printf("LRU queue is empty. Nothing to evict.\n");
         return;
     }
-
-    // Get the least recently used document ID (from the head of the queue)
     int id = GPOINTER_TO_INT(g_queue_pop_head(lru_queue));
-
-    // Retrieve the document from the hash table
     struct document *doc = g_hash_table_lookup(document_table, &id);
     if (!doc) {
         printf("Error: Document with ID=%d not found in cache.\n", id);
         return;
     }
-
-    // Save the document's metadata to disk
-    int fd = open("data/metadata.txt", O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (fd != -1) {
-        char buffer[512];
-        int len = snprintf(buffer, sizeof(buffer), "%d;%s;%s;%d;%s\n",
-        getDocumentId(doc), getDocumentTitle(doc), getDocumentAuthors(doc),
-        getDocumentYear(doc), getDocumentPath(doc));
-        write(fd, buffer, len);
-        close(fd);
-    } else {
-        perror("Failed to open metadata file for appending");
-    }
-
-    // Remove the document from the hash table
+    appendMetadata(doc);
+    int *persist_key = malloc(sizeof(int));
+    *persist_key = id;
+    g_hash_table_insert(persisted_ids, persist_key, NULL);
+    // Keep metadata sorted by ID after eviction
+    reorderMetadataFile();
     g_hash_table_remove(document_table, &id);
-
-    printf("Evicted document with ID=%d from cache.\n", id);
-    printf("Current cache size: %d\n", g_hash_table_size(document_table));
+    printf("Evicted document ID=%d\n", id);
 }
 
-void processLinesCommand(int id, const char *keyword) {
-    struct document *doc = g_hash_table_lookup(document_table, &id);
-    if (!doc) {
-        printf("Error: Document with ID=%d not found.\n", id);
-        return;
-    }
-
-    int fd = open(getDocumentPath(doc), O_RDONLY);
+void processClientRequests(void) {
+    char buffer[512], response[1024];
+    int fd = open(SERVER_FIFO, O_RDONLY);
     if (fd == -1) {
-        perror("Failed to open file");
-        return;
+        perror("Failed to open server FIFO");
+        exit(EXIT_FAILURE);
     }
-
-    char buffer[1024];
-    ssize_t bytesRead;
-    int lineCount = 0;
-
-    while ((bytesRead = read(fd, buffer, sizeof(buffer))) > 0) {
-        char *line = strtok(buffer, "\n");
-        while (line != NULL) {
-            if (strstr(line, keyword) != NULL) {
-                lineCount++;
-            }
-            line = strtok(NULL, "\n");
+    while (1) {
+        ssize_t bytes = read(fd, buffer, sizeof(buffer) - 1);
+        if (bytes <= 0) continue;
+        buffer[bytes] = '\0';
+        char *sep = strchr(buffer, '|');
+        if (!sep) {
+            fprintf(stderr, "Malformed request (no pipe): %s\n", buffer);
+            continue;
+        }
+        *sep = '\0';
+        char *client_fifo = buffer;
+        char *request = sep + 1;
+        printf("→ %s  %s\n", client_fifo, request);
+        handleRequest(request, response);
+        int resp_fd = open(client_fifo, O_WRONLY);
+        if (resp_fd != -1) {
+            write(resp_fd, response, strlen(response) + 1);
+            close(resp_fd);
+        }
+        if (strncmp(request, "STOP", 4) == 0) {
+            printf("Stopping server...\n");
+            saveMetadataToDisk();
+            break;
         }
     }
-
     close(fd);
-    printf("Number of lines containing '%s': %d\n", keyword, lineCount);
 }
 
-void processSearchCommand(const char *keyword) {
-    GHashTableIter iter;
-    gpointer key, value;
-
-    g_hash_table_iter_init(&iter, document_table);
-    printf("Documents containing '%s':\n", keyword);
-
-    while (g_hash_table_iter_next(&iter, &key, &value)) {
-        struct document *doc = (struct document *)value;
-    
-        char command[512];
-        snprintf(command, sizeof(command), "grep -iq \"%s\" %s", keyword, getDocumentPath(doc));
-    
-        if (system(command) == 0) {
-            printf("Document ID: %d\n", getDocumentId(doc));
-        }
+int main(int argc, char *argv[]) {
+    if (argc != 3) {
+        fprintf(stderr, "Usage: %s <document_folder> <cache_size>\n", argv[0]);
+        return EXIT_FAILURE;
     }
-}  //meter mysystem a mao
-
-int main() {
+    DOCUMENT_FOLDER = realpath(argv[1], NULL);
+    if (!DOCUMENT_FOLDER) {
+        perror("Invalid folder path");
+        return EXIT_FAILURE;
+    }
+    MAX_DOCS_IN_CACHE = atoi(argv[2]);
+    if (MAX_DOCS_IN_CACHE <= 0) {
+        fprintf(stderr, "Invalid cache size.\n");
+        return EXIT_FAILURE;
+    }
     document_table = g_hash_table_new_full(g_int_hash, g_int_equal, free, (GDestroyNotify)destroyDocument);
     lru_queue = g_queue_new();
-
+    persisted_ids = g_hash_table_new_full(g_int_hash, g_int_equal, free, NULL);
+    printf("Base folder: '%s', cache_size=%d\n", DOCUMENT_FOLDER, MAX_DOCS_IN_CACHE);
     loadMetadataFromDisk();
-
-    if (mkfifo(PIPE_NAME, 0666) == -1 && errno != EEXIST) {
-        perror("Failed to create named pipe for requests");
-        exit(EXIT_FAILURE);
+    if (mkfifo(SERVER_FIFO, 0666) == -1 && errno != EEXIST) {
+        perror("Failed to create server FIFO");
+        return EXIT_FAILURE;
     }
-
-    if (mkfifo(RESPONSE_PIPE, 0666) == -1 && errno != EEXIST) {
-        perror("Failed to create named pipe for responses");
-        exit(EXIT_FAILURE);
-    }
-
-    printf("Document indexing server started. Waiting for client requests...\n");
-
-    processClientRequest();
-
-    g_queue_free(lru_queue);
+    printf("Server listening on '%s'...\n", SERVER_FIFO);
+    processClientRequests();
     g_hash_table_destroy(document_table);
-
-    unlink(PIPE_NAME);
-    unlink(RESPONSE_PIPE);
-
+    g_queue_free(lru_queue);
+    g_hash_table_destroy(persisted_ids);
+    unlink(SERVER_FIFO);
+    free(DOCUMENT_FOLDER);
     return 0;
 }

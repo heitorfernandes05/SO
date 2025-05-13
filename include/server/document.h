@@ -19,17 +19,17 @@ struct document *createDocument(const char *title, const char *authors, int year
 void destroyDocument(struct document *doc);
 void freeDocumentEntry(gpointer key, gpointer value, gpointer user_data);
 int getDocumentId(const struct document *doc);
-const char *getDocumentTitle(const struct document *doc);
-const char *getDocumentAuthors(const struct document *doc);
-int getDocumentYear(const struct document *doc);
-const char *getDocumentPath(const struct document *doc);
 void setDocumentId(struct document *doc, int id);
+const char *getDocumentTitle(const struct document *doc);
 void setDocumentTitle(struct document *doc, const char *title);
+const char *getDocumentAuthors(const struct document *doc);
 void setDocumentAuthors(struct document *doc, const char *authors);
+int getDocumentYear(const struct document *doc);
 void setDocumentYear(struct document *doc, int year);
+const char *getDocumentPath(const struct document *doc);
 void setDocumentPath(struct document *doc, const char *path);
 void indexDocument(const char *title, const char *authors, int year, const char *path);
-void removeDocument(int id);
+int removeDocument(int id);
 void queryDocument(int id);
 
 #endif // DOCUMENT_H

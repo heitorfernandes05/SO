@@ -3,6 +3,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "utils.h"
+#include <glib.h>
 
 // Function to trim whitespace from both ends of a string
 char* trimWhitespace(char* str) {
@@ -46,4 +47,10 @@ void freeTokens(char** tokens, int tokenCount) {
         free(tokens[i]);
     }
     free(tokens);
+}
+
+gint int_compare(gconstpointer a, gconstpointer b) {
+    int ia = *(const int*)a;
+    int ib = *(const int*)b;
+    return (ia > ib) - (ia < ib);
 }
