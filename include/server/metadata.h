@@ -1,26 +1,18 @@
-#ifndef METADATA_H
-#define METADATA_H
+#ifndef SERVER_METADATA_H
+#define SERVER_METADATA_H
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <glib.h>
-#include "server/dserver.h"
 #include "server/document.h"
-#include "common/utils.h"
-#include "config.h"
-#include <sys/stat.h>
 
-struct document; 
+struct document;
 
-// Declaração de funções
-void appendMetadata(const struct document *d);
-void reorderMetadataFile(); 
+// Save and load metadata for cached documents
 void saveMetadataToDisk();
 void loadMetadataFromDisk();
-int removeMetadataEntry(int id);
 
+// Append a document's metadata to disk (used on eviction/remove)
+void appendMetadata(const struct document *d);
 
-#endif // METADATA_H
+// Load a document from metadata file
+int loadDocumentFromMetadata(int id);
+
+#endif // SERVER_METADATA_H

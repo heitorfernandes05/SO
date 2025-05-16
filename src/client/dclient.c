@@ -78,7 +78,7 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "Usage: %s -a \"title\" \"authors\" \"year\" \"path\"\n", argv[0]);
             return 1;
         }
-        snprintf(payload, sizeof(payload), "ADD %s;%s;%s;%s", argv[2], argv[3], argv[4], argv[5]);
+        snprintf(payload, sizeof(payload), "ADD \"%s\" \"%s\" \"%s\" \"%s\"", argv[2], argv[3], argv[4], argv[5]);
     } else if (strcmp(argv[1], "-c") == 0) {
         if (argc != 3) {
             fprintf(stderr, "Usage: %s -c <key>\n", argv[0]);
