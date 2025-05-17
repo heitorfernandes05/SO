@@ -32,7 +32,7 @@ void sendRequest(const char *request, const char *response_fifo) {
     }
 
     // Read and print response
-    char response[512];
+    char response[1048576];
     ssize_t bytesRead = read(responseFd, response, sizeof(response) - 1);
     if (bytesRead > 0) {
         response[bytesRead] = '\0';

@@ -220,7 +220,7 @@ void handleRequest(const char *request, char *response) {
             for (int i = 0; i < num_procs; i++) {
                 FILE *fp = fdopen(pipefd[i][0], "r");
                 if (!fp) continue;
-                char line[1024];
+                char line[1048576];
                 while (fgets(line, sizeof(line), fp)) {
                     line[strcspn(line, "\n")] = 0;
                     if (!g_hash_table_contains(seen, line)) {
