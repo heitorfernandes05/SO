@@ -74,7 +74,7 @@ void evictLRU(void) {
 
 
 void processClientRequest() {
-    char raw[512], response[512];
+    char raw[1048576], response[1048576];
     int fd = open(SERVER, O_RDONLY);
     if (fd == -1) { perror("open server FIFO"); exit(EXIT_FAILURE); }
 

@@ -65,21 +65,43 @@ int removeDocument(int id) {
         printf("No doc %d to remove\n", id);
         return -1;
     }
-    int fd = open("data/metadata.txt", O_WRONLY|O_CREAT|O_APPEND, 0644);
-    if (fd != -1) {
-        char buf[512];
-        int len = snprintf(buf, sizeof(buf),
-            "%d\t%s\t%s\t%d\t%s\n",
-            d->id,
-            d->title,
-            d->authors,
-            d->year,
-            g_path_get_basename(d->path)
-        );
-        write(fd, buf, len);
-        close(fd);
+
+    // Remove the document's metadata from the metadata file
+    FILE *f = fopen("data/metadata.txt", "r");
+    if (!f) {
+        perror("open metadata.txt for read");
+        return -1;
     }
+
+    FILE *temp = fopen("data/metadata.tmp", "w");
+    if (!temp) {
+        perror("open metadata.tmp for write");
+        fclose(f);
+        return -1;
+    }
+
+    char *line = NULL;
+    size_t len = 0;
+    while (getline(&line, &len, f) != -1) {
+        int mid;
+        sscanf(line, "%d", &mid);
+        if (mid != id) {
+            fputs(line, temp); // Copy lines that don't match the ID
+        }
+    }
+    free(line);
+    fclose(f);
+    fclose(temp);
+
+    // Replace the original metadata file with the updated one
+    if (rename("data/metadata.tmp", "data/metadata.txt") != 0) {
+        perror("rename metadata.tmp to metadata.txt");
+        return -1;
+    }
+
+    // Remove the document from the cache
     g_hash_table_remove(document_table, &id);
     printf("Removed document %d\n", id);
+
     return 0;
 }
