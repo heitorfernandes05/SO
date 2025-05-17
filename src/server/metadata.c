@@ -45,12 +45,15 @@ void loadMetadataFromDisk() {
         perror("open metadata.txt for read");
         return;
     }
+
     GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
     char *line = NULL;
     size_t len = 0;
+
+    // Read all lines from the metadata file
     while (getline(&line, &len, f) != -1) {
         size_t l = strlen(line);
-        if (l > 0 && line[l-1] == '\n') line[l-1] = '\0';
+        if (l > 0 && line[l - 1] == '\n') line[l - 1] = '\0';
         g_ptr_array_add(lines, g_strdup(line));
     }
     free(line);
@@ -58,30 +61,82 @@ void loadMetadataFromDisk() {
 
     int total = lines->len;
     int start = total > MAX_DOCS_IN_CACHE ? total - MAX_DOCS_IN_CACHE : 0;
+    int loaded_count = 0;
+
     for (int i = start; i < total; i++) {
         char *entry = lines->pdata[i];
+        char *token;
         int id, year;
-        char title[200], authors[200], rel[256];
-        if (sscanf(entry, "%d\t%199[^\t]\t%199[^\t]\t%d\t%255s", &id, title, authors, &year, rel) != 5) {
+        char title[200] = {0}, authors[200] = {0}, rel[256] = {0};
+
+        // Use strsep to tokenize the metadata line
+        char *saveptr = entry;
+
+        token = strsep(&saveptr, "\t");
+        if (!token || sscanf(token, "%d", &id) != 1) {
+            fprintf(stderr, "Warning: Failed to parse ID in metadata line: %s\n", entry);
             continue;
         }
+
+        token = strsep(&saveptr, "\t");
+        if (!token || strlen(token) >= sizeof(title)) {
+            fprintf(stderr, "Warning: Failed to parse title in metadata line: %s\n", entry);
+            continue;
+        }
+        strncpy(title, token, sizeof(title) - 1);
+
+        token = strsep(&saveptr, "\t");
+        if (!token || strlen(token) >= sizeof(authors)) {
+            fprintf(stderr, "Warning: Failed to parse authors in metadata line: %s\n", entry);
+            continue;
+        }
+        strncpy(authors, token, sizeof(authors) - 1);
+
+        token = strsep(&saveptr, "\t");
+        if (!token || sscanf(token, "%d", &year) != 1) {
+            fprintf(stderr, "Warning: Failed to parse year in metadata line: %s\n", entry);
+            continue;
+        }
+
+        token = strsep(&saveptr, "\t");
+        if (!token || strlen(token) >= sizeof(rel)) {
+            fprintf(stderr, "Warning: Failed to parse file path in metadata line: %s\n", entry);
+            continue;
+        }
+        strncpy(rel, token, sizeof(rel) - 1);
+
+        // Build the full file path
         char full[PATH_MAX];
         if (DOCUMENT_FOLDER) {
             snprintf(full, sizeof(full), "%s/%s", DOCUMENT_FOLDER, rel);
         } else {
-            strncpy(full, rel, sizeof(full)-1);
-            full[sizeof(full)-1] = '\0';
+            strncpy(full, rel, sizeof(full) - 1);
+            full[sizeof(full) - 1] = '\0';
         }
+
+        // Check if the file exists
+        if (access(full, F_OK) != 0) {
+            fprintf(stderr, "Warning: File does not exist: %s\n", full);
+            continue;
+        }
+
+        // Create and insert the document into the cache
         struct document *d = createDocument(title, authors, year, full);
         setDocumentId(d, id);
         int *key = malloc(sizeof(int));
+        if (!key) {
+            perror("malloc");
+            break;
+        }
         *key = id;
         g_hash_table_insert(document_table, key, d);
         g_queue_push_tail(lru_queue, GINT_TO_POINTER(id));
+        loaded_count++;
     }
+
     g_ptr_array_free(lines, TRUE);
 
-    printf("Loaded %d entries from disk\n", g_hash_table_size(document_table));
+    printf("Loaded %d entries from disk\n", loaded_count);
 }
 
 int loadDocumentFromMetadata(int id) {
